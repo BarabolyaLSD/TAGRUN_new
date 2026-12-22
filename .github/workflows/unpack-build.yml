@@ -26,7 +26,7 @@ jobs:
             rm -rf /tmp/z && mkdir /tmp/z && unzip -q TAGRUN-new.zip -d /tmp/z
             SRC=$(find /tmp/z -maxdepth 2 -name settings.gradle.kts -printf '%h\n' | head -1)
             if [ -z "$SRC" ]; then echo "У ZIP немає settings.gradle.kts"; exit 1; fi
-            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name TAGRUN-new.zip -exec rm -rf {} +
+            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name docs ! -name TAGRUN-new.zip -exec rm -rf {} +
             tar -C "$SRC" --exclude=./.git -cf - . | tar -xf -
             echo "unpacked=true" >> "$GITHUB_OUTPUT"
           fi
