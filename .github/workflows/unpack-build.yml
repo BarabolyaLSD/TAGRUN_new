@@ -1,0 +1,78 @@
+name: Збірка APK (розпакування ZIP)
+# Запускається ТІЛЬКИ вручну: Actions -> цей workflow -> Run workflow.
+# Якщо в корені репозиторію лежить TAGRUN-new.zip, він розпаковується в репозиторій, тести й APK збираються,
+# а готовий APK з'являється в Releases (пряме посилання для телефону).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tagrun-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Розпакувати TAGRUN-new.zip (якщо завантажено)
+        id: unpack
+        run: |
+          if [ -f TAGRUN-new.zip ]; then
+            rm -rf /tmp/z && mkdir /tmp/z && unzip -q TAGRUN-new.zip -d /tmp/z
+            SRC=$(find /tmp/z -maxdepth 2 -name settings.gradle.kts -printf '%h\n' | head -1)
+            if [ -z "$SRC" ]; then echo "У ZIP немає settings.gradle.kts"; exit 1; fi
+            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name TAGRUN-new.zip -exec rm -rf {} +
+            tar -C "$SRC" --exclude=./.git --exclude=./.github -cf - . | tar -xf -
+            echo "unpacked=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Зберегти розпаковані файли в репозиторії
+        if: steps.unpack.outputs.unpacked == 'true'
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          rm -f TAGRUN-new.zip
+          git add -A
+          git commit -q -m "Розпаковано TAGRUN-new.zip" || true
+          git push
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Тести ядра та збірка debug APK
+        run: |
+          set -o pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          gradle :core:test :app:assembleDebug --continue --console=plain 2>&1 | tee build.log
+
+      - name: Підсумок для телефона (дивись вкладку Summary)
+        if: always()
+        run: |
+          {
+            echo "## Результат збірки"
+            echo '```'
+            grep -E "^e: |error:|FAILED|BUILD (SUCCESSFUL|FAILED)|What went wrong" -A3 build.log | head -80 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Випустити APK у Releases
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$(ls app/build/outputs/apk/debug/*.apk | head -1)" TAGRUN-debug.apk
+          gh release create "apk-${{ github.run_number }}" TAGRUN-debug.apk \
+            --title "TAGRUN debug #${{ github.run_number }}" \
+            --notes "Тести ядра пройдено. Перед встановленням видали попередню збірку TAGRUN." \
+            --prerelease
